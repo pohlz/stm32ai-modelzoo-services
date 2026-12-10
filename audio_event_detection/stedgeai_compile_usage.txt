@@ -1,6 +1,6 @@
 Run from Windows Command Prompt:
 
-  stedgeai_compile.bat "MODEL_FOLDER_OR_EXPERIMENT_NAME" "C:\path\board.mpool"
+  stedgeai_compile.bat "MODEL_FOLDER_OR_EXPERIMENT_NAME" "C:\path\board.mpool" [MODEL_NAME]
 
 Example (from this script's directory):
 
@@ -25,7 +25,7 @@ Targets STM32N6, ST-AI C API, Neural-ART optimization level 3, with cache
 maintenance and native-float software fallback. Neural-ART generates per-pool
 binary weights automatically; the generic --binary switch is unsupported.
 
-Each invocation creates NeuralART_compilation_TIMESTAMP under the model folder.
+Each invocation creates NeuralART_compilation_MODELNAME_TIMESTAMP under the model folder.
 Successful output contains generated/, workspace/, Middlewares/ST/AI/, the
 copied memory pool, compiler profile, log, command.json, weights_manifest.txt,
 and INTEGRATION.txt. Existing runs are preserved. Failures return a nonzero
@@ -60,3 +60,34 @@ The memory pool must match the board's available memory and linker layout.
 The supplied project pool may be too small for larger models. ST's reference
 pool uses external RAM and flash; use it only when those regions are available
 and configured on the board. Compilation does not establish hardware validity.
+
+Named models (optional third positional argument, or -ModelName):
+
+  stedgeai_compile.bat "MODEL_FOLDER" "BOARD.mpool" kws_small
+  stedgeai_compile.bat "OTHER_MODEL_FOLDER" "OTHER_BOARD.mpool" -ModelName kws_large
+
+PowerShell directly:
+
+  .\stedgeai_compile.ps1 -ModelFolder "MODEL_FOLDER" -MemoryPool "BOARD.mpool" -ModelName kws_small
+
+Omitting ModelName defaults to network and retains the original generated API
+and audio_model_weights.c/.h helper names. Names must start with an ASCII letter
+and contain only ASCII letters, digits and underscores. They are converted to
+lowercase to match STEdgeAI's emitted C identifiers. Use names distinct after
+lowercasing for models that coexist in one project.
+
+For kws_small the compiler emits kws_small.c/.h, stai_kws_small.c/.h and
+kws_small_* initializer binaries. The weights helper is named
+kws_small_audio_model_weights.c/.h; call kws_small_AudioModelWeights_Init(),
+kws_small_AudioModelWeights_CopyAll() and kws_small_AudioModelWeights_Verify().
+Types, section arrays, header guards and macros are namespaced too, for example
+KWS_SMALL_AUDIO_MODEL_WEIGHTS_SECTION_0_SOURCE_ADDRESS. command.json records
+model_name and INTEGRATION.txt uses the selected model's exact filenames/API.
+The .bat wrapper forwards the new argument without requiring changes.
+
+To include several models in one STM32CubeIDE project, add each model's generated
+C files and include folders, but share one matching SDK runtime. Names prevent
+filename and global-symbol collisions; they do not relocate weights or buffers.
+Provide nonoverlapping persistent weight storage via each model's memory pool
+and model-specific SOURCE_ADDRESS macros. If models share SRAM/activation ranges,
+run them serially and reload/reinitialize the selected model as required.

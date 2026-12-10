@@ -2,9 +2,11 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory=$true)][string]$Generated,
-    [Parameter(Mandatory=$true)][string]$MemoryPool
+    [Parameter(Mandatory=$true)][string]$MemoryPool,
+    [ValidatePattern('^[A-Za-z][A-Za-z0-9_]*$')][string]$ModelName = 'network'
 )
 $ErrorActionPreference = 'Stop'
+$ModelName = $ModelName.ToLowerInvariant()
 $description = Get-Content -LiteralPath $MemoryPool -Raw | ConvertFrom-Json
 if (-not ('AudioWeightsCrc32' -as [type])) {
     Add-Type -TypeDefinition @'
@@ -23,7 +25,7 @@ public static class AudioWeightsCrc32 {
 }
 $sections = @()
 foreach ($pool in $description.memory.mempools) {
-    $name = 'network_{0}.{1}.bin' -f $description.memory.mem_file_prefix, $pool.fname
+    $name = '{0}_{1}.{2}.bin' -f $ModelName, $description.memory.mem_file_prefix, $pool.fname
     $path = Join-Path $Generated $name
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { continue }
     if ($pool.mode -eq 'USEMODE_RELATIVE' -or $pool.offset.magnitude -ne 'BYTES') {
@@ -37,7 +39,7 @@ foreach ($pool in $description.memory.mempools) {
     $sections += [pscustomobject]@{ Name=$name; Address=$address; Size=$bytes.Length; Crc=[AudioWeightsCrc32]::Compute($bytes); Ram=[int]($pool.prop.rights -eq 'ACC_WRITE') }
 }
 $sections = @($sections | Sort-Object Address)
-$bins = @(Get-ChildItem -LiteralPath $Generated -File -Filter 'network_*.bin')
+$bins = @(Get-ChildItem -LiteralPath $Generated -File -Filter "${ModelName}_*.bin")
 if ($sections.Count -eq 0 -or $sections.Count -ne $bins.Count) { throw 'Every initializer binary must match a memory-pool entry; virtual/unknown pools need explicit address resolution.' }
 if (@($sections | Where-Object Ram -eq 1).Count -gt 2 -or @($sections | Where-Object Ram -eq 0).Count -gt 1) { throw 'Supported layouts: at most one flash initializer and up to two SRAM initializers.' }
 for ($i=1; $i -lt $sections.Count; $i++) {
@@ -194,7 +196,19 @@ bool AudioModelWeights_CopyAll(void)
     return AudioModelWeights_Verify();
 }
 '@
-$header.Replace('@DEFINES@',($defines -join "`r`n")) |
-    Set-Content -LiteralPath (Join-Path $Generated 'audio_model_weights.h') -Encoding ASCII
-$source.Replace('@SOURCES@',($sourceDefines -join "`r`n")).Replace('@SOURCE_ROWS@',($sourceRows -join ",`r`n")).Replace('@ROWS@',($rows -join ",`r`n")) |
-    Set-Content -LiteralPath (Join-Path $Generated 'audio_model_weights.c') -Encoding ASCII
+# Namespace all external helper names, types, macros and the header guard.
+# Retain the original interface for callers that omit ModelName.
+$header = $header.Replace('@DEFINES@',($defines -join "`r`n"))
+$source = $source.Replace('@SOURCES@',($sourceDefines -join "`r`n")).Replace('@SOURCE_ROWS@',($sourceRows -join ",`r`n")).Replace('@ROWS@',($rows -join ",`r`n"))
+$weightBase = 'audio_model_weights'
+if ($ModelName -ne 'network') {
+    $weightBase = "${ModelName}_audio_model_weights"
+    $macroPrefix = $ModelName.ToUpperInvariant() + '_AUDIO_MODEL_WEIGHTS'
+    $typePrefix = $ModelName + '_AudioModelWeights'
+    $header = $header.Replace('audio_model_weights', $weightBase).Replace('AudioModelWeights', $typePrefix).Replace('AUDIO_MODEL_WEIGHTS', $macroPrefix)
+    $source = $source.Replace('audio_model_weights', $weightBase).Replace('AudioModelWeights', $typePrefix).Replace('AUDIO_MODEL_WEIGHTS', $macroPrefix)
+}
+$header |
+    Set-Content -LiteralPath (Join-Path $Generated "${weightBase}.h") -Encoding ASCII
+$source |
+    Set-Content -LiteralPath (Join-Path $Generated "${weightBase}.c") -Encoding ASCII

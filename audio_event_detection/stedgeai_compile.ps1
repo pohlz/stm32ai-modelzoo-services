@@ -3,10 +3,13 @@
 param(
     [Parameter(Mandatory=$true, Position=0)][string]$ModelFolder,
     [Parameter(Mandatory=$true, Position=1)][string]$MemoryPool,
-    [string]$StEdgeAi = 'C:\ST\STEdgeAI\4.0\Utilities\windows\stedgeai.exe'
+    [Parameter(Position=2)][ValidatePattern('^[A-Za-z][A-Za-z0-9_]*$')][string]$ModelName = 'network',
+    [Parameter(Position=3)][string]$StEdgeAi = 'C:\ST\STEdgeAI\4.0\Utilities\windows\stedgeai.exe'
 )
 $ErrorActionPreference = 'Stop'
 try {
+    # STEdgeAI emits lowercase identifiers; use the same name throughout packaging.
+    $ModelName = $ModelName.ToLowerInvariant()
     # Accept either a path or an experiment name, as with stedgeai_analyze.
     $run = $ModelFolder
     if (-not (Test-Path -LiteralPath $run -PathType Container)) {
@@ -36,7 +39,7 @@ try {
     if ($models.Count -ne 1) {
         throw "Expected exactly one quantize_model.tflite or quantized_model.tflite directly in $modelDirectory; found $($models.Count). Subfolders are not searched."
     }
-    $out = Join-Path $run ('NeuralART_compilation_' + (Get-Date -Format 'yyyyMMdd_HHmmss_fff'))
+    $out = Join-Path $run ('NeuralART_compilation_' + $ModelName + '_' + (Get-Date -Format 'yyyyMMdd_HHmmss_fff'))
     New-Item -ItemType Directory -Path $out -ErrorAction Stop | Out-Null
     $poolCopy = Join-Path $out 'memory_pool.mpool'
     Copy-Item -LiteralPath $pool -Destination $poolCopy
@@ -48,14 +51,15 @@ try {
     $generated = Join-Path $out 'generated'
     $workspace = Join-Path $out 'workspace'
     $cliArgs = @('generate', '--model', $models[0].FullName, '--enable-epoch-controller', '--target', 'stm32n6',
-        '--name', 'network', '--c-api', 'st-ai', '--st-neural-art', "manual@$profile",
+        '--name', $ModelName, '--c-api', 'st-ai', '--st-neural-art', "manual@$profile",
         '--optimization', 'balanced', '--output', $generated, '--workspace', $workspace)
 #    $cliArgs = @('generate', '--model', $models[0].FullName, '--target', 'stm32n6',
-#        '--name', 'network', '--c-api', 'st-ai', '--st-neural-art', "manual@$profile",
+#        '--name', $ModelName, '--c-api', 'st-ai', '--st-neural-art', "manual@$profile",
 #        '--optimization', 'balanced', '--output', $generated, '--workspace', $workspace)
-    @{ executable=$exe; arguments=$cliArgs; model=$models[0].FullName; memory_pool=$pool } |
+    @{ executable=$exe; arguments=$cliArgs; model_name=$ModelName; model=$models[0].FullName; memory_pool=$pool } |
         ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $out 'command.json') -Encoding UTF8
     Write-Host "Compiling: $($models[0].FullName)"
+    Write-Host "C model:   $ModelName"
     Write-Host "Output:    $out"
     # Windows PowerShell otherwise treats native stderr progress messages as errors.
     $ErrorActionPreference = 'Continue'
@@ -69,7 +73,7 @@ try {
         }
         throw "STEdgeAI failed with exit code $status. See $out\stedgeai_compile.log"
     }
-    foreach ($required in @('network.c', 'network.h', 'stai_network.c', 'stai_network.h')) {
+    foreach ($required in @("${ModelName}.c", "${ModelName}.h", "stai_${ModelName}.c", "stai_${ModelName}.h")) {
         if (-not (Test-Path -LiteralPath (Join-Path $generated $required))) { throw "Missing generated file: $required" }
     }
     # FORMAT_RAW pool initializers are already binary bytes, not text hex.
@@ -80,14 +84,14 @@ try {
     $weights = @(Get-ChildItem -LiteralPath $generated -Recurse -File -Filter '*.bin')
     if ($weights.Count -eq 0) { throw 'Compiler produced no binary weights. Inspect the log and memory-pool configuration.' }
     # Generate metadata for every initializer, including writable SRAM pools.
-    & (Join-Path $PSScriptRoot 'stedgeai_weights_header.ps1') -Generated $generated -MemoryPool $poolCopy
+    & (Join-Path $PSScriptRoot 'stedgeai_weights_header.ps1') -Generated $generated -MemoryPool $poolCopy -ModelName $ModelName
     # Include the exact SDK middleware, headers, libraries, and license for manual integration.
     $middleware = Join-Path $out 'Middlewares\ST'
     New-Item -ItemType Directory -Path $middleware | Out-Null
     Copy-Item -LiteralPath $runtime -Destination $middleware -Recurse
     $weights | ForEach-Object { $_.FullName.Substring($out.Length + 1) } |
         Set-Content -LiteralPath (Join-Path $out 'weights_manifest.txt')
-    @'
+    $integration = @'
 Manual STM32Cube integration (STM32N6 / Neural-ART)
 
 generated/ contains the generated model sources, headers, reports and weights.
@@ -134,7 +138,22 @@ Middlewares/ST/AI contains the matching installed SDK runtime and license files.
 This package contains model artifacts and SDK middleware. Board startup, linker
 layout, external-memory loader and application inference code remain specific
 to your STM32Cube project. Generation does not build or flash firmware.
-'@ | Set-Content -LiteralPath (Join-Path $out 'INTEGRATION.txt') -Encoding ASCII
+'@
+    if ($ModelName -ne 'network') {
+        $integration = $integration.Replace('audio_model_weights', "${ModelName}_audio_model_weights").Replace('AudioModelWeights', "${ModelName}_AudioModelWeights")
+    }
+    $integration = $integration.Replace('stai_network', "stai_${ModelName}").Replace('network.c', "${ModelName}.c")
+    $integration += @"
+
+C model name: $ModelName
+Keep a unique model name for each model compiled into the same project.
+Share one matching ST AI runtime; do not compile duplicate runtime copies.
+Model names isolate generated filenames and symbols, not memory addresses.
+Assign separate persistent weight storage to each model in the supplied pools
+and helper SOURCE_ADDRESS macros. Shared activation/SRAM destinations require
+serialized inference and reloading/reinitializing the selected model as needed.
+"@
+    $integration | Set-Content -LiteralPath (Join-Path $out 'INTEGRATION.txt') -Encoding ASCII
     Write-Host "Compilation and packaging completed: $out"
 } catch {
     Write-Error $_ -ErrorAction Continue
