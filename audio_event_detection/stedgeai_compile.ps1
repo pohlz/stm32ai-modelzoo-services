@@ -39,8 +39,21 @@ try {
     if ($models.Count -ne 1) {
         throw "Expected exactly one quantize_model.tflite or quantized_model.tflite directly in $modelDirectory; found $($models.Count). Subfolders are not searched."
     }
+    # Use this experiment's frozen training metadata, never a current user config.
+    # The helper only needs Python + PyYAML; it does not import TensorFlow.
+    $python = (Get-Command python -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+    $classesHelper = Join-Path $PSScriptRoot 'stedgeai_classes_header.py'
+    $classesJson = & $python $classesHelper inspect --experiment $run --model $models[0].FullName --model-name $ModelName
+    if ($LASTEXITCODE -ne 0) { throw 'Class metadata preflight failed. See the helper error above; use Python with PyYAML available on PATH.' }
+    $classes = ($classesJson -join "`n") | ConvertFrom-Json
+    Write-Host "Class metadata: $($classes.source)"
+    for ($i = 0; $i -lt $classes.class_number; $i++) {
+        Write-Host ("  [{0}] {1}" -f $i, $classes.class_list[$i])
+    }
     $out = Join-Path $run ('NeuralART_compilation_' + $ModelName + '_' + (Get-Date -Format 'yyyyMMdd_HHmmss_fff'))
     New-Item -ItemType Directory -Path $out -ErrorAction Stop | Out-Null
+    $classesManifest = Join-Path $out 'classes_manifest.json'
+    $classesJson | Set-Content -LiteralPath $classesManifest -Encoding UTF8
     $poolCopy = Join-Path $out 'memory_pool.mpool'
     Copy-Item -LiteralPath $pool -Destination $poolCopy
     $profile = Join-Path $out 'neuralart.json'
@@ -56,7 +69,9 @@ try {
 #    $cliArgs = @('generate', '--model', $models[0].FullName, '--target', 'stm32n6',
 #        '--name', $ModelName, '--c-api', 'st-ai', '--st-neural-art', "manual@$profile",
 #        '--optimization', 'balanced', '--output', $generated, '--workspace', $workspace)
-    @{ executable=$exe; arguments=$cliArgs; model_name=$ModelName; model=$models[0].FullName; memory_pool=$pool } |
+    @{ executable=$exe; arguments=$cliArgs; model_name=$ModelName; model=$models[0].FullName; memory_pool=$pool;
+       classes_manifest='classes_manifest.json'; classes_source=$classes.source;
+       classes_source_sha256=$classes.source_sha256; model_sha256=$classes.model_sha256 } |
         ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $out 'command.json') -Encoding UTF8
     Write-Host "Compiling: $($models[0].FullName)"
     Write-Host "C model:   $ModelName"
@@ -76,6 +91,11 @@ try {
     foreach ($required in @("${ModelName}.c", "${ModelName}.h", "stai_${ModelName}.c", "stai_${ModelName}.h")) {
         if (-not (Test-Path -LiteralPath (Join-Path $generated $required))) { throw "Missing generated file: $required" }
     }
+    # Validate tensor dimensions and ensure inputs did not change during compilation.
+    # The header is published atomically only after the mapping passes these checks.
+    $validatedJson = & $python $classesHelper generate --manifest $classesManifest --generated $generated --model $models[0].FullName --model-name $ModelName
+    if ($LASTEXITCODE -ne 0) { throw 'Class header validation/generation failed. Compilation package is incomplete; see the helper error above.' }
+    $classes = ($validatedJson -join "`n") | ConvertFrom-Json
     # FORMAT_RAW pool initializers are already binary bytes, not text hex.
     # Keep originals and provide .bin copies for STM32CubeProgrammer.
     Get-ChildItem -LiteralPath $generated -Recurse -File -Filter '*.raw' | ForEach-Object {
@@ -97,6 +117,8 @@ Manual STM32Cube integration (STM32N6 / Neural-ART)
 generated/ contains the generated model sources, headers, reports and weights.
 workspace/ retains all intermediate compiler output, including per-pool assets.
 weights_manifest.txt lists the binary files produced by the compiler.
+classes_manifest.json records the ordered training labels, source/model hashes,
+and whether the class mapping passed output-tensor validation.
 memory_pool.mpool and neuralart.json record the memory layout and compiler options.
 Middlewares/ST/AI contains the matching installed SDK runtime and license files.
 
@@ -152,8 +174,26 @@ Model names isolate generated filenames and symbols, not memory addresses.
 Assign separate persistent weight storage to each model in the supplied pools
 and helper SOURCE_ADDRESS macros. Shared activation/SRAM destinations require
 serialized inference and reloading/reinitializing the selected model as needed.
+
+Class metadata: generated/${ModelName}_audio_classes.h
+Requires Python + PyYAML on PATH when running stedgeai_compile.ps1.
+Class names come only from the compiled experiment's .hydra/config.yaml.
+The helper reproduces Python training sort order, including an 'other' class
+when configured. It does not read current training configs or external labels.
+Output count and FLOAT32 score layout are validated before packaging succeeds.
+Matching counts cannot independently prove the semantic meaning of model outputs.
+Copy this header with the model files and instantiate its list, for example:
+    static const char *const classes[] = $($ModelName.ToUpperInvariant())_AUDIO_CLASS_LIST;
+    // Number of labels: $($ModelName.ToUpperInvariant())_AUDIO_CLASS_NUMBER
+The class header is UTF-8 without BOM, with readable Unicode class names.
+Set CubeIDE project text encoding to UTF-8. For explicit GCC encoding, use
+    -finput-charset=UTF-8 -fexec-charset=UTF-8
+Quotes, backslashes and control characters remain escaped for valid C strings.
+Select the class list for the active model when interpreting output scores.
+Generating this header does not update firmware label/checkbox mappings.
 "@
     $integration | Set-Content -LiteralPath (Join-Path $out 'INTEGRATION.txt') -Encoding ASCII
+    Write-Host "Class header: $(Join-Path $generated $classes.header) ($($classes.class_number) classes)"
     Write-Host "Compilation and packaging completed: $out"
 } catch {
     Write-Error $_ -ErrorAction Continue
