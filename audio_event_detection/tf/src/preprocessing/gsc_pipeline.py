@@ -7,6 +7,9 @@
 
 """Google Speech Commands waveform preprocessing and augmentation."""
 
+from collections.abc import Sequence
+from math import isfinite, log10
+from numbers import Real
 from pathlib import Path
 import re
 from typing import Iterable, Optional
@@ -16,12 +19,28 @@ import numpy as np
 import pandas as pd
 
 
+def validate_background_snr_db(bounds: Sequence[float]) -> tuple[float, float]:
+    message = "preprocessing.background_snr_db must be [min_db, max_db] with finite, ordered bounds"
+    if not isinstance(bounds, Sequence) or len(bounds) != 2 or any(
+        isinstance(bound, bool) or not isinstance(bound, Real) for bound in bounds
+    ):
+        raise ValueError(message)
+    try:
+        min_db, max_db = map(float, bounds)
+    except OverflowError as error:
+        raise ValueError(message) from error
+    if not (isfinite(min_db) and isfinite(max_db) and min_db <= max_db):
+        raise ValueError(message)
+    return min_db, max_db
+
+
 class GSCWaveformPipeline:
     """Prepare and augment one-second Google Speech Commands waveforms.
 
     Training examples are zero padded/cropped to a fixed duration, shifted in
     time, and optionally mixed with a random segment from a training-only
-    background-noise pool. Evaluation and quantization calls are deterministic.
+    background-noise pool. A configured SNR range takes precedence over the
+    background volume. Evaluation and quantization calls are deterministic.
     """
 
     gsc_default = True
@@ -38,13 +57,18 @@ class GSCWaveformPipeline:
         background_volume: float = 0.1,
         reserved_background_files: Optional[Iterable[str]] = None,
         seed: int = 123,
+        *,
+        background_snr_db: Optional[Sequence[float]] = None,
     ):
         self.sr = int(sr)
         self.num_samples = int(round(self.sr * float(sample_length)))
         self.random_position = bool(random_position)
         self.max_shift_samples = int(round(self.sr * float(time_shift_ms) / 1000.0))
         self.background_frequency = float(background_frequency)
-        self.background_volume = float(background_volume)
+        self.background_snr_db = (
+            validate_background_snr_db(background_snr_db) if background_snr_db is not None else None
+        )
+        self.background_volume = float(background_volume) if self.background_snr_db is None else None
         self.rng = np.random.default_rng(seed)
 
         if self.num_samples <= 0:
@@ -53,7 +77,7 @@ class GSCWaveformPipeline:
             raise ValueError("time_shift_ms must not be negative")
         if not 0.0 <= self.background_frequency <= 1.0:
             raise ValueError("background_frequency must be between 0 and 1")
-        if not 0.0 <= self.background_volume <= 1.0:
+        if self.background_volume is not None and not 0.0 <= self.background_volume <= 1.0:
             raise ValueError("background_volume must be between 0 and 1")
 
         self.background_noise_path = (
@@ -168,13 +192,65 @@ class GSCWaveformPipeline:
         start = int(self.rng.integers(0, max_start + 1)) if max_start else 0
         return source[start : start + self.num_samples]
 
+    def _active_speech_samples(self, speech: np.ndarray) -> np.ndarray:
+        """Use 20 ms frames 30 dB from the peak frame, with 20 ms of context."""
+        frame = max(1, round(self.sr * 0.020))
+        hop = max(1, round(self.sr * 0.010))
+        starts = np.arange(0, speech.size, hop)
+        ends = np.minimum(starts + frame, speech.size)
+        cumulative = np.concatenate(([0.0], np.cumsum(np.square(speech))))
+        power = (cumulative[ends] - cumulative[starts]) / (ends - starts)
+
+        mask = np.zeros(speech.size, dtype=bool)
+        active = power >= power.max() * 1e-3
+        for start, end in zip(starts[active], ends[active]):
+            mask[max(0, start - frame) : end + frame] = True
+        return mask
+
+    def _mix_background_at_snr(self, wave: np.ndarray) -> np.ndarray:
+        speech = wave.astype(np.float64)
+        # Cropping and shifting only introduce padding at the ends. Preserve
+        # interior zeros in the power estimate by trimming only the edges.
+        nonzero = np.flatnonzero(speech)
+        if not nonzero.size:
+            return wave
+        region = slice(nonzero[0], nonzero[-1] + 1)
+        speech_region = speech[region]
+        active = self._active_speech_samples(speech_region)
+        speech_power = np.mean(np.square(speech_region[active])) if active.any() else 0.0
+        if not isfinite(speech_power) or speech_power <= 1e-20:
+            return wave
+
+        min_db, max_db = self.background_snr_db
+        fraction = self.rng.random()
+        snr_db = (1.0 - fraction) * min_db + fraction * max_db
+        for _ in range(8):
+            noise = self.sample_background().astype(np.float64)
+            noise_power = np.mean(np.square(noise[region][active]))
+            if noise_power > 1e-20 and np.isfinite(noise).all():
+                break
+        else:
+            return wave
+
+        noise_gain_db = 10.0 * (log10(speech_power) - log10(noise_power)) - snr_db
+        # Factor out large noise gains before summing to avoid overflow. Both
+        # components are attenuated equally, so this preserves their ratio.
+        common_db = max(0.0, noise_gain_db)
+        speech_gain = 10.0 ** (-common_db / 20.0)
+        noise_gain = 10.0 ** ((noise_gain_db - common_db) / 20.0)
+        mixed = speech_gain * speech + noise_gain * noise
+        peak = np.max(np.abs(mixed))
+        # Restore the factored gain up to the peak limit, without clipping.
+        divisor = max(speech_gain, peak / 0.999)
+        return (mixed / divisor).astype(np.float32)
+
     def mix_background(
         self,
         wave: np.ndarray,
         label: Optional[str],
         training: bool = False,
     ) -> np.ndarray:
-        """Apply the GSC reference random background mixture to non-silence classes."""
+        """Apply random background noise to eligible training clips."""
         if (
             not training
             or label == "silence"
@@ -182,6 +258,9 @@ class GSCWaveformPipeline:
             or self.rng.random() >= self.background_frequency
         ):
             return wave
+
+        if self.background_snr_db is not None:
+            return self._mix_background_at_snr(wave)
 
         gain = float(self.rng.uniform(0.0, self.background_volume))
         mixed = wave + gain * self.sample_background()

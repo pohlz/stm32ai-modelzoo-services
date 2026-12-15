@@ -37,6 +37,7 @@ def _get_time_pipeline(cfg: DictConfig):
             background_volume=preproc_section.get("background_volume", 0.1),
             reserved_background_files=preproc_section.get("reserved_background_files", []),
             seed=cfg.dataset.get("seed", 123),
+            background_snr_db=preproc_section.get("background_snr_db"),
         )
 
     min_length = preproc_section.get("min_length", 1)

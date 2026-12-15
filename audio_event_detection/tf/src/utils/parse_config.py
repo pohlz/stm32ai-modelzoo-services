@@ -17,6 +17,7 @@ import tensorflow as tf
 import pandas as pd
 from typing import Dict, List
 
+from audio_event_detection.tf.src.preprocessing.gsc_pipeline import validate_background_snr_db
 from common.utils import replace_none_string, postprocess_config_dict, check_config_attributes, parse_tools_section, \
                       parse_benchmarking_section, parse_mlflow_section, parse_top_level, parse_general_section, \
                       parse_training_section, parse_quantization_section, parse_prediction_section, parse_deployment_section, \
@@ -137,14 +138,17 @@ def _parse_preprocessing_section(cfg: DictConfig) -> None:
     # cfg: 'preprocessing' section of the configuration file
     legal = ["gsc_default", "target_rate", "sample_length", "random_position",
              "time_shift_ms", "background_noise_path", "background_frequency",
-             "background_volume", "reserved_background_files",
+             "background_volume", "background_snr_db", "reserved_background_files",
              "min_length", "max_length", "top_db", "frame_length", "hop_length",
              "trim_last_second", "lengthen"]
 
+    background_snr_db = cfg.get("background_snr_db")
     if cfg.get("gsc_default", False):
         required = ["gsc_default", "target_rate", "sample_length", "random_position",
                     "time_shift_ms", "background_noise_path", "background_frequency",
-                    "background_volume", "reserved_background_files"]
+                    "reserved_background_files"]
+        if background_snr_db is None:
+            required.append("background_volume")
     else:
         required = ["min_length", "max_length", "target_rate", "top_db",
                     "frame_length", "hop_length", "trim_last_second", "lengthen"]
@@ -164,7 +168,9 @@ def _parse_preprocessing_section(cfg: DictConfig) -> None:
             raise ValueError("preprocessing.time_shift_ms must not be negative")
         if not 0.0 <= cfg.background_frequency <= 1.0:
             raise ValueError("preprocessing.background_frequency must be between 0 and 1")
-        if not 0.0 <= cfg.background_volume <= 1.0:
+        if background_snr_db is not None:
+            validate_background_snr_db(background_snr_db)
+        elif not 0.0 <= cfg.background_volume <= 1.0:
             raise ValueError("preprocessing.background_volume must be between 0 and 1")
         if not cfg.reserved_background_files:
             raise ValueError(

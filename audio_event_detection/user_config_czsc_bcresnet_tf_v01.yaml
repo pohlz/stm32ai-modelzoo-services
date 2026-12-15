@@ -60,8 +60,9 @@ preprocessing:
   random_position: true
   time_shift_ms: 100
   background_noise_path: ../../datasets/cz_speech_commands_v0.01/_background_noise_EW_EFECS_
-  background_frequency: 0.8
-  background_volume: 0.1
+  background_frequency: 0.5
+#  background_volume: 0.1
+  background_snr_db: [25, 10]
   # These WAVs are used only to generate validation/test silence and are
   # excluded from online training augmentation and training silence.
   reserved_background_files: ['EFECS noise 3.wav']
@@ -92,66 +93,6 @@ data_augmentation:
     min_scale: 0.8
     max_scale: 1.2
   SpecAug:
-#    enable: true     #result 91 percent unstable bcresnet_tf_v04_2026_10_17_00_40_54
-#    freq_mask_param: 1
-#    time_mask_param: 1
-#    n_freq_mask: 3
-#    n_time_mask: 4
-#    mask_value: 0
-#    enable: true    #result 95 percent overfitting  bcresnet_tf_v04_2026_10_16_14_04_32_bc_resnet-8-hinoise
-#    freq_mask_param: 7
-#    time_mask_param: 20
-#    n_freq_mask: 2
-#    n_time_mask: 2
-#    mask_value: 0
-#    enable: true   # result 97.21 bcresnet_tf_v05_2026_10_17_08_24_25
-#    freq_mask_param: 4
-#    time_mask_param: 10
-#    n_freq_mask: 1
-#    n_time_mask: 1
-#    mask_value: 0
-#    enable: true     # result 95.61 %  bcresnet_tf_v05_2026_10_18_00_57_07
-#   freq_mask_param: 3
-#   time_mask_param: 8
-#   n_freq_mask: 1
-#   n_time_mask: 1
-#   mask_value: 0
-#    enable: true        # result 93.73 bcresnet_tf_v05_2026_10_18_10_21_00
-#    freq_mask_param: 5
-#    time_mask_param: 13
-#    n_freq_mask: 1
-#    n_time_mask: 1
-#    mask_value: 0
-#    enable: true           # result 96.6 bcresnet_tf_v05_2026_10_19_06_41_11
-#    freq_mask_param: 4
-#    time_mask_param: 12
-#    n_freq_mask: 1
-#    n_time_mask: 1
-#    mask_value: 0
-#    enable: true           # result 95.47% bcresnet_tf_v05_2026_10_19_09_52_45
-#    freq_mask_param: 4
-#    time_mask_param: 11
-#    n_freq_mask: 1
-#    n_time_mask: 1
-#    mask_value: 0
-#    enable: true           # result 89.02 bcresnet_tf_v05_2026_10_19_13_04_58
-#    freq_mask_param: 4
-#    time_mask_param: 9
-#    n_freq_mask: 1
-#    n_time_mask: 1
-#    mask_value: 0
-#    enable: true            # result 96.82  bcresnet_tf_v05_2026_10_19_21_42_36
-#    freq_mask_param: 5
-#    time_mask_param: 10
-#    n_freq_mask: 1
-#    n_time_mask: 1
-#    mask_value: 0
-#    enable: true               # result 95.38  bcresnet_tf_v05_2026_10_20_06_43_04
-#    freq_mask_param: 3
-#    time_mask_param: 10
-#    n_freq_mask: 1
-#    n_time_mask: 1
-#    mask_value: 0
     enable: true              
     freq_mask_param: 4
     time_mask_param: 10
