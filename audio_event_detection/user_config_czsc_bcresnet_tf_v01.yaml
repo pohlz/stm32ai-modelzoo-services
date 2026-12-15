@@ -62,7 +62,7 @@ preprocessing:
   background_noise_path: ../../datasets/cz_speech_commands_v0.01/_background_noise_EW_EFECS_
   background_frequency: 0.5
 #  background_volume: 0.1
-  background_snr_db: [25, 10]
+  background_snr_db: [20, 30]
   # These WAVs are used only to generate validation/test silence and are
   # excluded from online training augmentation and training silence.
   reserved_background_files: ['EFECS noise 3.wav']
