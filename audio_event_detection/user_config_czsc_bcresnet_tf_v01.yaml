@@ -136,4 +136,4 @@ hydra:
   job:
     chdir: false
   run:
-    dir: ./tf/src/experiments_outputs/czsc_bcresnet_tf_v01_${now:%Y_%m_%d_%H_%M_%S}
+    dir: ./tf/src/experiments_outputs/czsc_bcresnet_tf_v01_s1_${now:%Y_%m_%d_%H_%M_%S}
