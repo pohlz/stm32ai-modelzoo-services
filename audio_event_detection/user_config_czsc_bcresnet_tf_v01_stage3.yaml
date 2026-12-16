@@ -1,5 +1,5 @@
 defaults:
-  - user_config_czsc_bcresnet_tf_v01
+  - user_config_czsc_bcresnet_tf_v01_stage1
   - _self_
 
 model:

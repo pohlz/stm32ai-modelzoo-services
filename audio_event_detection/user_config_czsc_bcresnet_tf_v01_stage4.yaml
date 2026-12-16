@@ -1,11 +1,11 @@
 defaults:
-  - user_config_czsc_bcresnet_tf_v01
+  - user_config_czsc_bcresnet_tf_v01_stage1
   - _self_
 
 model:
   model_name: null
   # Replace ORIGINAL_RUN_DIR with the completed stage-one run directory name.
-  model_path: ./tf/src/experiments_outputs/TBD/saved_models/best_model.keras
+  model_path: ./tf/src/experiments_outputs/czsc_bcresnet_tf_v01_s3_2026_12_16_12_47_51/saved_models/best_model.keras
 
 preprocessing:
   background_frequency: 0.2
