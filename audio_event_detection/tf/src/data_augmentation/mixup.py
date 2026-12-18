@@ -95,6 +95,10 @@ class MixupSequential(tf.keras.Sequential):
 
     def __init__(self, layers=None, alpha=0.2, lambda_value=None, warmup_epochs=5, **kwargs):
         super().__init__(layers=layers, **kwargs)
+        # Keras may enable XLA automatically on GPUs. RandomGamma in train_step
+        # has no XLA_GPU_JIT kernel, including when that branch is in warmup.
+        # Advertise this limitation for automatic/explicit compile and reloads.
+        self.supports_jit = False
         self.configure_mixup(alpha, lambda_value, warmup_epochs)
         # A tensor flag is read on every batch by a traced train_step. It is
         # runtime state, re-established by MixupWarmup for each fit invocation.

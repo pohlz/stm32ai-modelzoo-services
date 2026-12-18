@@ -375,10 +375,14 @@ class AEDTrainer:
             ))
 
         # Compile the model with data augmentation layers added
+        # Keep normal graph-mode GPU execution: mixup's RandomGamma does not
+        # support XLA. Leave Keras' existing default alone when mixup is disabled.
+        compile_options = {"jit_compile": False} if mixup_config["enable"] else {}
         self.augmented_model.compile(
             loss=get_loss(multi_label=self.cfg.dataset.multi_label),
             metrics=metrics,
-            optimizer=get_optimizer(cfg=self.cfg.training.optimizer)
+            optimizer=get_optimizer(cfg=self.cfg.training.optimizer),
+            **compile_options,
             )
     
     def _enable_determinism(self):

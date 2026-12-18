@@ -351,10 +351,17 @@ register these automatically. Exported
 with no mixup operation or warmup flag. `general.global_seed` controls TensorFlow
 mixup randomness; deterministic ops can be enabled using the existing option.
 
+Mixup training explicitly disables Keras XLA/JIT compilation because TensorFlow's
+`RandomGamma` operation used for Beta sampling has no `XLA_GPU_JIT` kernel.
+Training still uses normal graph-mode GPU execution. This also applies during
+warmup: XLA would otherwise compile both branches of the mixup condition. Loading
+an augmented mixup checkpoint keeps this restriction. Inference exports and
+training with mixup disabled retain the normal compilation behavior.
+
 Run the focused checks from `stm32ai-modelzoo-services` in the TF environment:
 
 ```sh
-python -m unittest discover -s audio_event_detection/tests -p test_mixup.py -v
+python -m unittest discover -s audio_event_detection/tests -p 'test_mixup*.py' -v
 python -m unittest discover -s audio_event_detection/tests -p test_rejection_accuracy.py -v
 ```
 
