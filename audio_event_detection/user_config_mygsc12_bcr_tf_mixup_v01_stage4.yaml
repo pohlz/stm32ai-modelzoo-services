@@ -1,0 +1,28 @@
+defaults:
+  - user_config_czsc_bcresnet_tf_v01_stage1
+  - _self_
+
+model:
+  model_name: null
+  # Replace ORIGINAL_RUN_DIR with the completed stage-one run directory name.
+  model_path: ./tf/src/experiments_outputs/gsc12_bcr_tf_mixup_v01_s3/saved_models/best_model.keras
+
+preprocessing:
+  background_frequency: 0.2
+  background_snr_db: [-10, 30]
+
+training:
+  # The trainer wraps the exported model with the configured augmentation layers.
+  resume_training: false
+  epochs: 200
+  optimizer:
+    SGD:
+      learning_rate: 0.001
+  callbacks:
+    LRWarmupCosineDecay:
+      initial_lr: 0.001
+      max_lr: 0.005
+
+hydra:
+  run:
+    dir: ./tf/src/experiments_outputs/gsc12_bcr_tf_mixup_v01_s4 #${now:%Y_%m_%d_%H_%M_%S}
