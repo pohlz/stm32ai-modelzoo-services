@@ -101,7 +101,7 @@ data_augmentation:
     n_freq_mask: 1
     n_time_mask: 1
     mask_value: 0
- Mixup:
+  Mixup:
     enable: true
     alpha: 0.2
     lambda: null
