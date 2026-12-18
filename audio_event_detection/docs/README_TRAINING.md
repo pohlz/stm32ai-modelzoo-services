@@ -285,6 +285,79 @@ It is worth noting that the scale of Gaussian noise applied should depend on the
 
 Using SpecAug can sometimes lead to drastic drops in performance. If unsure, we recommend leaving it disabled.
 
+### TensorFlow batch mixup
+
+Add the optional `Mixup` section alongside the existing augmentation options:
+
+```yaml
+data_augmentation:
+  Mixup:
+    enable: true
+    alpha: 0.2
+    lambda: null
+    warmup_epochs: 5
+```
+
+Omitting `Mixup`, or setting `enable: false`, disables it. Other augmentation
+sections can be omitted. This option is supported in the TensorFlow flow only.
+It requires single-label classification with categorical targets, not multilabel
+classification. Sample weights and `class_weight` are not supported with mixup.
+
+Following [mixup: Beyond Empirical Risk Minimization](https://arxiv.org/abs/1710.09412),
+each active training batch is paired with a random permutation of itself. One
+scalar `lambda ~ Beta(alpha, alpha)` is drawn per batch, and both feature tensors
+and one-hot targets are interpolated using that coefficient. Same-class pairs
+and self-pairs are allowed. `alpha: 0.2` controls the distribution; it does not
+mean a fixed 80/20 mixture or that only 20% of examples are mixed. A numeric
+`lambda` overrides sampling with a fixed coefficient in `[0, 1]`, useful for
+debugging but different from the original random sampling method.
+
+The original paper's speech experiments mix spectrogram inputs after a five-epoch
+warmup. Here mixup operates on the feature batches already produced by the selected
+frontend (including log-mel inputs for BC-ResNet). Processing order is existing
+waveform augmentation, feature extraction, batching, mixup, existing in-model
+GaussianNoise/VolumeAugment/SpecAug, then the classifier. There is no waveform
+reconstruction or frontend change. Every batch is mixed after warmup; there is no
+separate application probability. The final partial batch is supported.
+
+`warmup_epochs: 5` disables mixing for epochs 1–5 and enables it from epoch 6.
+This schedule is independent of learning-rate warmup and uses the epoch index
+passed by `fit`. Each new trainer run starts its own warmup, including separate
+curriculum-stage runs. Set `warmup_epochs: 0` for later stages when desired.
+Current YAML mixup settings take precedence when restarting from an augmented
+checkpoint, including when enabling mixup on an older checkpoint or disabling it.
+The existing trainer's optimizer/recompile behavior is unchanged; this does not
+introduce exact optimizer/RNG/epoch continuation.
+
+The loss remains categorical cross-entropy against the mixed targets. Training
+`accuracy` reports expected top-1 correctness: `lambda * correct_a +
+(1 - lambda) * correct_b`. The merged rejection metric similarly credits either
+rejection target when the predicted class is silence/unknown. Prediction
+probabilities are never summed before choosing the predicted class. On one-hot
+validation targets these metrics are ordinary accuracy and the existing merged
+rejection accuracy. Training mixup accuracy is not directly comparable to clean
+training accuracy.
+
+Mixing is performed exclusively in `train_step`; validation, extra validation,
+prediction and quantization calibration data are never mixed. The feature-only
+forward pass remains standard. Augmented `.keras` checkpoints use registered
+`MixupSequential`/`MixupAccuracy` classes; import
+`audio_event_detection.tf.src.data_augmentation` before loading one with
+`compile=False` in a standalone inference script. For compiled training reloads
+with the merged metric, also import `MergedRejectionAccuracy` from
+`audio_event_detection.tf.src.training.merged_accuracy`. Normal ST entry points
+register these automatically. Exported
+`best_model.keras` and quantized models contain the inference classifier only,
+with no mixup operation or warmup flag. `general.global_seed` controls TensorFlow
+mixup randomness; deterministic ops can be enabled using the existing option.
+
+Run the focused checks from `stm32ai-modelzoo-services` in the TF environment:
+
+```sh
+python -m unittest discover -s audio_event_detection/tests -p test_mixup.py -v
+python -m unittest discover -s audio_event_detection/tests -p test_rejection_accuracy.py -v
+```
+
 </details></ul>
 <ul><details open><summary><a href="#2-10">2.10 Training setup</a></summary><a id="2-10"></a>
  

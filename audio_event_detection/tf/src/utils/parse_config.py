@@ -18,6 +18,7 @@ import pandas as pd
 from typing import Dict, List
 
 from audio_event_detection.tf.src.preprocessing.gsc_pipeline import validate_background_snr_db
+from audio_event_detection.tf.src.data_augmentation.mixup import validate_mixup_config
 from common.utils import replace_none_string, postprocess_config_dict, check_config_attributes, parse_tools_section, \
                       parse_benchmarking_section, parse_mlflow_section, parse_top_level, parse_general_section, \
                       parse_training_section, parse_quantization_section, parse_prediction_section, parse_deployment_section, \
@@ -205,27 +206,25 @@ def _parse_data_augmentation_section(cfg: DictConfig) -> None:
         None
     """
     # Check top-level data augmentation attributes, then check for each valid attribute.
-    legal = ["GaussianNoise", "VolumeAugment", "SpecAug"]
+    legal = ["GaussianNoise", "VolumeAugment", "SpecAug", "Mixup"]
     check_config_attributes(cfg.data_augmentation,
-                            specs={"legal": legal, "all": legal},
+                            specs={"legal": legal},
                             section="data_augmentation")
-    legal = ["enable", "scale"]
-    all = ["enable"]
-    check_config_attributes(cfg.data_augmentation.GaussianNoise,
-                            specs={"legal": legal, "all": all},
-                            section="data_augmentation.GaussianNoise")
-    
-    legal = ["enable", "min_scale", "max_scale"]
-    all = ["enable"]
-    check_config_attributes(cfg.data_augmentation.VolumeAugment,
-                            specs={"legal": legal, "all": all},
-                            section="data_augmentation.VolumeAugment")
-    legal = ["enable","freq_mask_param", "time_mask_param",
-             "n_freq_mask", "n_time_mask", "mask_value"]
-    all = ["enable"]
-    check_config_attributes(cfg.data_augmentation.SpecAug,
-                            specs={"legal": legal, "all": all},
-                            section="data_augmentation.SpecAug")
+    sections = {
+        "GaussianNoise": ["enable", "scale"],
+        "VolumeAugment": ["enable", "min_scale", "max_scale"],
+        "SpecAug": ["enable", "freq_mask_param", "time_mask_param",
+                    "n_freq_mask", "n_time_mask", "mask_value"],
+    }
+    for name, attributes in sections.items():
+        if name in cfg.data_augmentation:
+            check_config_attributes(cfg.data_augmentation[name],
+                                    specs={"legal": attributes, "all": ["enable"]},
+                                    section=f"data_augmentation.{name}")
+    validate_mixup_config(
+        cfg.data_augmentation.get("Mixup"),
+        multi_label=bool(cfg.dataset.multi_label),
+    )
 
 
 def _get_class_names(cfg: DictConfig, dataset_name: str, csv_path=None):

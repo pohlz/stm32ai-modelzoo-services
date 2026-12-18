@@ -31,15 +31,16 @@ def get_data_augmentation(cfg, db_scale: bool = False):
     # Nested ifs to handle case where user omits certain portions of the data augmentation
     # section of the yaml file
     # This isn't ideal
-    if cfg.GaussianNoise:
+    # Mixup needs labels and is handled by MixupSequential.train_step, not here.
+    if cfg.get("GaussianNoise"):
         if cfg.GaussianNoise.enable:
             augmentation_layers.append(GaussianNoise(stddev=cfg.GaussianNoise.scale))
-    if cfg.VolumeAugment:
+    if cfg.get("VolumeAugment"):
         if cfg.VolumeAugment.enable:
             augmentation_layers.append(VolumeAugment(cfg.VolumeAugment.min_scale,
                                                     cfg.VolumeAugment.max_scale,
                                                     db_scale=db_scale))
-    if cfg.SpecAug:
+    if cfg.get("SpecAug"):
         if cfg.SpecAug.enable:
             augmentation_layers.append(SpecAugment(freq_mask_param=cfg.SpecAug.freq_mask_param,
                                                 time_mask_param=cfg.SpecAug.time_mask_param,

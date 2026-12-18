@@ -8,3 +8,7 @@
 
 from .data_augmentation import get_data_augmentation
 from .data_augmentation_layers_audio import SpecAugment, VolumeAugment
+from .mixup import (
+    MixupAccuracy, MixupSequential, MixupWarmup, configure_mixup_model,
+    mixup_batch, validate_mixup_config,
+)

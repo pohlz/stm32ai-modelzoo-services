@@ -78,6 +78,11 @@ data_augmentation:
     n_freq_mask: 3
     n_time_mask: 4
     mask_value : 0
+  Mixup:
+    enable: false
+    alpha: 0.2        # lambda ~ Beta(alpha, alpha), one scalar per minibatch
+    lambda: null      # Optional fixed coefficient in [0, 1]; null samples Beta
+    warmup_epochs: 5  # Initial epochs without mixup, independent of LR warmup
 
 training:
   fine_tune: False # Set to True if you want to fine-tune a pretrained model from the zoo

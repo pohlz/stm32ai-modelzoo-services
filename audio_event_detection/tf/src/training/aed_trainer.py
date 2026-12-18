@@ -27,7 +27,10 @@ from common.utils import log_to_file, log_last_epoch_history, LRTensorBoard, che
                          model_summary, collect_callback_args, vis_training_curves
 from common.training import get_optimizer, lr_schedulers, set_all_layers_trainable_parameter
 from audio_event_detection.tf.src.utils import get_loss, AED_CUSTOM_OBJECTS
-from audio_event_detection.tf.src.data_augmentation import get_data_augmentation
+from audio_event_detection.tf.src.data_augmentation import (
+    get_data_augmentation, validate_mixup_config, configure_mixup_model,
+    MixupSequential, MixupAccuracy, MixupWarmup,
+)
 
 # Suppress TensorFlow warnings to reduce log clutter
 logging.getLogger('mlflow.tensorflow').setLevel(logging.ERROR)
@@ -183,6 +186,9 @@ class AEDTrainer:
                               saved_models_dir=self.saved_models_dir,
                               logs_dir=cfg.general.logs_dir,
                               extra_val_ds=self.extra_val_ds)
+
+        if isinstance(self.augmented_model, MixupSequential):
+            self.callbacks.insert(0, MixupWarmup())
 
         if cfg.operation_mode == "chain_tqe":
             self.callbacks.append(
@@ -354,7 +360,15 @@ class AEDTrainer:
                set_all_layers_trainable_parameter(self.augmented_model, trainable=True)
 
 
-        metrics = ['accuracy']
+        mixup_section = (self.cfg.data_augmentation or {}).get("Mixup")
+        mixup_config = validate_mixup_config(mixup_section, self.cfg.dataset.multi_label)
+        self.augmented_model = configure_mixup_model(self.augmented_model, mixup_config)
+        if mixup_config["enable"]:
+            message = f"Mixup (feature batches): {mixup_config}"
+            print(f"[INFO] : {message}")
+            log_to_file(self.output_dir, message)
+
+        metrics = [MixupAccuracy()] if mixup_config["enable"] else ['accuracy']
         if self.cfg.operation_mode == "chain_tqe":
             metrics.append(MergedRejectionAccuracy(
                 rejection_indices=rejection_indices(self.cfg.dataset.class_names)

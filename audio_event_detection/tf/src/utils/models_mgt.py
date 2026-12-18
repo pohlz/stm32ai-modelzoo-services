@@ -10,9 +10,13 @@
 import ssl
 ssl._create_default_https_context = ssl._create_unverified_context
 import tensorflow as tf
-from audio_event_detection.tf.src.data_augmentation import SpecAugment, VolumeAugment
+from audio_event_detection.tf.src.data_augmentation import (
+    SpecAugment, VolumeAugment, MixupAccuracy, MixupSequential,
+)
 AED_CUSTOM_OBJECTS={'SpecAugment': SpecAugment,
                     'VolumeAugment': VolumeAugment,
+                    'MixupAccuracy': MixupAccuracy,
+                    'MixupSequential': MixupSequential,
                    }
 
 
